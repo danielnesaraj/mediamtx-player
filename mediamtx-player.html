@@ -1,0 +1,272 @@
+<!--
+  This project is licensed under the MIT License.
+  See the LICENSE file in the repository root for full details.
+-->
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>MediaMTX Player</title>
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
+    <style>
+        video::-webkit-media-controls-timeline {
+            display: none !important;
+        }
+
+        video::-moz-media-controls-timeline {
+            display: none !important;
+        }
+
+        video::-ms-media-controls-timeline {
+            display: none !important;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-100 min-h-screen p-6">
+    <div x-data="pageLogic()" class="max-w-4xl mx-auto">
+        <!-- Input Section -->
+        <div x-show="view === 'cards'" class="bg-white p-4 rounded shadow-md flex gap-3 items-end flex-wrap">
+            <div class="flex-1 min-w-[200px]">
+                <label class="text-sm font-semibold">Device IP Address</label>
+                <input x-model="ip" @input="validateIp()" placeholder="192.168.1.10" class="w-full p-2 border rounded"
+                    :class="{'border-red-500': ipError}" />
+                <p x-show="ipError" class="text-red-600 text-sm mt-1">Invalid IP</p>
+            </div>
+
+            <div class="flex-1 min-w-[200px]">
+                <label class="text-sm font-semibold">Username</label>
+                <input x-model="username" class="w-full p-2 border rounded" />
+            </div>
+
+            <div class="flex-1 min-w-[200px]">
+                <label class="text-sm font-semibold">Password</label>
+                <input type="password" x-model="password" class="w-full p-2 border rounded" />
+            </div>
+
+            <button @click="loadPaths()" class="px-4 py-2 bg-blue-600 text-white rounded disabled:opacity-50 h-[42px]"
+                :disabled="ipError || !ip">
+                Load
+            </button>
+        </div>
+
+        <!-- Tabs -->
+        <div x-show="view === 'cards' && paths.length > 0" class="mt-6">
+            <div class="flex space-x-2 border-b pb-2">
+                <template x-for="(p, index) in paths" :key="p">
+                    <button @click="activeTab = index; loadPathItems()" class="px-4 py-2 rounded-t"
+                        :class="activeTab === index ? 'bg-blue-600 text-white' : 'bg-gray-200'">
+                        <span x-text="p"></span>
+                    </button>
+                </template>
+            </div>
+        </div>
+
+        <!-- Cards View -->
+        <div x-show="view === 'cards'" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <template x-for="item in items" :key="item.url">
+                <div @click="openVideo(item)"
+                    class="cursor-pointer bg-white p-4 rounded shadow hover:shadow-lg transition">
+                    <div class="font-bold text-lg" x-text="formatDate(item.start)"></div>
+                    <div class="text-gray-600">
+                        Duration: <span x-text="item.duration"></span>s
+                    </div>
+                </div>
+            </template>
+        </div>
+
+        <!-- Video View -->
+        <div x-show="view === 'video'" class="mt-6">
+            <button class="mb-4 px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition"
+                @click="goBack()">
+                Back
+            </button>
+
+            <div id="videoContainer" class="w-full"></div>
+
+            <div id="seekTooltip" style="position:absolute; padding:6px 10px; background:rgba(0,0,0,0.85); color:white;
+             font-size:14px; border-radius:6px; 
+             pointer-events:none; display:none; z-index:9999;">
+            </div>
+
+            <input id="seekBar" type="range" min="0" x-bind:max="duration" value="0" step="0.1" class="w-full mt-4"
+                @mousemove="updateTooltip($event)" @mouseenter="showTooltip($event)" @mouseleave="hideTooltip()"
+                @input="seek($event)" />
+
+        </div>
+
+        <script>
+            function pageLogic() {
+                return {
+                    view: "cards",
+                    ip: "",
+                    ipError: false,
+                    username: "",
+                    password: "",
+                    paths: [],
+                    activeTab: 0,
+                    items: [],
+
+                    // video logic
+                    duration: 0,
+                    startIso: null,
+                    baseUrl: "",
+                    pathParam: "",
+                    format: "mp4",
+
+                    validateIp() {
+                        if (this.ip.trim() === "") {
+                            this.ipError = false;
+                            return;
+                        }
+                        const regex =
+                            /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+                        this.ipError = !regex.test(this.ip.trim());
+                    },
+
+                    async authFetch(url) {
+                        return fetch(url, {
+                            headers: {
+                                Authorization:
+                                    "Basic " + btoa(`${this.username}:${this.password}`),
+                            },
+                        });
+                    },
+
+                    async loadPaths() {
+                        if (this.ipError || !this.ip) return;
+                        const url = `http://${this.ip}:9997/v3/config/paths/list`;
+
+                        try {
+                            const resp = await this.authFetch(url);
+                            const data = await resp.json();
+                            this.paths = data.items.map((x) => x.name);
+                            this.activeTab = 0;
+                            this.items = [];
+                            if (this.paths.length) this.loadPathItems();
+                        } catch (e) {
+                            alert("Failed to load paths");
+                        }
+                    },
+
+                    async loadPathItems() {
+                        const path = this.paths[this.activeTab];
+                        const url = `http://${this.ip}:9996/list?path=${encodeURIComponent(
+                            path
+                        )}`;
+
+                        try {
+                            const resp = await this.authFetch(url);
+                            this.items = await resp.json();
+                        } catch (e) {
+                            alert("Failed loading items");
+                        }
+                    },
+
+                    formatDate(iso) {
+                        const d = new Date(iso);
+                        return d.toLocaleString();
+                    },
+
+                    openVideo(item) {
+                        // save duration & start
+                        this.duration = item.duration;
+                        this.startIso = item.start;
+
+                        const u = new URL(item.url + "&format=mp4");
+                        this.baseUrl = u.origin + u.pathname;
+                        this.pathParam = u.searchParams.get("path");
+
+                        this.view = "video";
+                        this.loadVideo(item.url + "&format=mp4");
+
+                        // configure seek bar
+                        const seek = document.getElementById("seekBar");
+                        seek.value = 0;
+                        seek.max = item.duration;
+                    },
+
+                    buildUrl(newStartIso) {
+                        return `${this.baseUrl}?duration=${this.duration}&path=${this.pathParam
+                            }&start=${encodeURIComponent(newStartIso)}&format=mp4`;
+                    },
+
+                    loadVideo(url) {
+                        const container = document.getElementById("videoContainer");
+                        container.innerHTML = "";
+
+                        const vid = document.createElement("video");
+                        vid.src = url;
+                        vid.autoplay = true;
+                        vid.controls = true;
+                        vid.muted = false; // optional
+                        vid.playsInline = true;
+                        vid.className = "w-full rounded shadow";
+
+                        container.appendChild(vid);
+                    },
+
+                    seek(e) {
+                        const seconds = parseFloat(e.target.value);
+                        const base = new Date(this.startIso);
+                        const newStart = new Date(
+                            base.getTime() + seconds * 1000
+                        ).toISOString();
+                        const newUrl = this.buildUrl(newStart);
+                        this.loadVideo(newUrl);
+                    },
+
+                    goBack() {
+                        this.duration = 0;
+                        this.startIso = null;
+                        this.view = "cards";
+                    },
+
+                    updateTooltip(e) {
+                        const bar = e.target;
+                        const rect = bar.getBoundingClientRect();
+                        const percent = (e.clientX - rect.left) / rect.width;
+                        const seconds = Math.max(0, Math.min(this.duration, percent * this.duration));
+
+                        const tooltip = document.getElementById('seekTooltip');
+                        tooltip.innerText = this.formatSeek(seconds);
+
+                        tooltip.style.left = `${e.clientX + 15}px`;
+                        tooltip.style.top = `${e.clientY - 20}px`;
+                    },
+
+                    showTooltip(e) {
+                        const tooltip = document.getElementById('seekTooltip');
+                        tooltip.style.display = 'block';
+                        tooltip.style.whiteSpace = "nowrap";
+                    },
+
+                    hideTooltip() {
+                        const tooltip = document.getElementById('seekTooltip');
+                        tooltip.style.display = 'none';
+                    },
+
+                    formatSeek(seconds) {
+                        seconds = Math.floor(seconds);
+
+                        const h = Math.floor(seconds / 3600);
+                        const m = Math.floor((seconds % 3600) / 60);
+                        const s = seconds % 60;
+
+                        let out = [];
+
+                        if (h > 0) out.push(h);
+                        if (m > 0 || h > 0) out.push(String(m).padStart(h > 0 ? 2 : 1, '0'));
+                        if (s > 0 || m > 0 || h > 0) out.push(String(s).padStart((m > 0 || h > 0) ? 2 : 1, '0'));
+
+                        return out.join(":") || "0";
+                    },
+                };
+            }
+        </script>
+</body>
+
+</html>
