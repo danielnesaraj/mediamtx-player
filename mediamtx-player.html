@@ -31,10 +31,24 @@
         <!-- Input Section -->
         <div x-show="view === 'cards'" class="bg-white p-4 rounded shadow-md flex gap-3 items-end flex-wrap">
             <div class="flex-1 min-w-[200px]">
-                <label class="text-sm font-semibold">Device IP Address</label>
-                <input x-model="ip" @input="validateIp()" placeholder="192.168.1.10" class="w-full p-2 border rounded"
+                <label class="text-sm font-semibold">Protocol</label>
+                <div class="flex gap-3 items-center">
+                    <label class="flex items-center gap-2">
+                        <input type="radio" x-model="protocol" value="http" class="w-4 h-4" />
+                        <span>HTTP</span>
+                    </label>
+                    <label class="flex items-center gap-2">
+                        <input type="radio" x-model="protocol" value="https" class="w-4 h-4" />
+                        <span>HTTPS</span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="flex-1 min-w-[200px]">
+                <label class="text-sm font-semibold">Device IP Address or Domain</label>
+                <input x-model="ip" @input="validateIp()" placeholder="192.168.1.10 or example.com" class="w-full p-2 border rounded"
                     :class="{'border-red-500': ipError}" />
-                <p x-show="ipError" class="text-red-600 text-sm mt-1">Invalid IP</p>
+                <p x-show="ipError" class="text-red-600 text-sm mt-1">Invalid IP or domain</p>
             </div>
 
             <div class="flex-1 min-w-[200px]">
@@ -102,6 +116,7 @@
             function pageLogic() {
                 return {
                     view: "cards",
+                    protocol: "http",
                     ip: "",
                     ipError: false,
                     username: "",
@@ -122,9 +137,30 @@
                             this.ipError = false;
                             return;
                         }
-                        const regex =
-                            /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
-                        this.ipError = !regex.test(this.ip.trim());
+                        const ipRegex = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+                        const domainRegex = /^([a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$|^localhost$/;
+                        const trimmedIp = this.ip.trim();
+                        this.ipError = !ipRegex.test(trimmedIp) && !domainRegex.test(trimmedIp);
+                    },
+
+                    isIpAddress() {
+                        const ipRegex = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+                        return ipRegex.test(this.ip.trim());
+                    },
+
+                    getModifiedDomain(port) {
+                        if (port === 9996 && !this.isIpAddress()) {
+                            const parts = this.ip.trim().split('.');
+                            parts[0] = parts[0] + '2';
+                            return parts.join('.');
+                        }
+                        return this.ip.trim();
+                    },
+
+                    getHostUrl(port) {
+                        const portSuffix = this.isIpAddress() ? `:${port}` : '';
+                        const domain = this.getModifiedDomain(port);
+                        return `${this.protocol}://${domain}${portSuffix}`;
                     },
 
                     async authFetch(url) {
@@ -138,7 +174,7 @@
 
                     async loadPaths() {
                         if (this.ipError || !this.ip) return;
-                        const url = `http://${this.ip}:9997/v3/config/paths/list`;
+                        const url = `${this.getHostUrl(9997)}/v3/config/paths/list`;
 
                         try {
                             const resp = await this.authFetch(url);
@@ -154,7 +190,7 @@
 
                     async loadPathItems() {
                         const path = this.paths[this.activeTab];
-                        const url = `http://${this.ip}:9996/list?path=${encodeURIComponent(
+                        const url = `${this.getHostUrl(9996)}/list?path=${encodeURIComponent(
                             path
                         )}`;
 
